@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>Private Gallery</title>
+<style>
+:root{color-scheme:dark;--bg:#101114;--panel:#191b20;--muted:#9a9da7;--line:#2b2e36;--accent:#d9dce5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f5f7;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,input{font:inherit}button{border:1px solid var(--line);background:#242730;color:#fff;border-radius:12px;padding:12px 15px;cursor:pointer}
+button.primary{background:#f0f1f4;color:#111318;border:0;font-weight:650}button:disabled{opacity:.45}
+.wrap{max-width:980px;margin:auto;padding:calc(24px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom))}
+.brand{font-size:12px;letter-spacing:.22em;color:#aeb2bd;font-weight:700}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:30px;letter-spacing:-.04em;margin:28px 0 7px}.sub{color:var(--muted);line-height:1.5;margin:0 0 24px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px}
+.center{max-width:420px;margin:12vh auto 0;text-align:center}.lock{font-size:34px;margin-bottom:12px}
+input[type=password],input[type=text]{width:100%;padding:15px;border:1px solid var(--line);border-radius:12px;background:#101217;color:white;letter-spacing:.22em;text-align:center;font-size:22px;margin:12px 0}
+.note{font-size:12px;color:var(--muted);line-height:1.55}.error{color:#ff9b9b;min-height:22px;font-size:13px}
+.toolbar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:20px 0}.toolbar .spacer{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px}
+.tile{position:relative;overflow:hidden;border:1px solid var(--line);background:#1b1e25;border-radius:14px;aspect-ratio:1/1}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}.tile button{position:absolute;right:7px;top:7px;padding:7px 10px;background:#111c;border-color:#fff3}
+.empty{border:1px dashed #414550;border-radius:16px;padding:34px 18px;text-align:center;color:var(--muted);grid-column:1/-1}
+select{background:#171920;color:#fff;border:1px solid var(--line);border-radius:10px;padding:11px;max-width:100%}
+.hidden{display:none!important}.foot{margin-top:24px}.smallbtn{padding:9px 12px;font-size:13px}
+#viewer{position:fixed;inset:0;background:#050506f5;z-index:5;display:flex;align-items:center;justify-content:center;padding:20px}
+#viewer img{max-width:100%;max-height:85vh;object-fit:contain}#viewer button{position:absolute;top:calc(16px + env(safe-area-inset-top));right:16px}
+label.file{display:inline-flex;align-items:center;gap:8px}
+@media(max-width:480px){h1{font-size:26px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:18px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div class="brand">PRIVATE GALLERY</div><div id="status" class="note">LOCKED</div></div>
+
+  <section id="setup" class="center panel hidden">
+    <div class="lock">◇</div><h1>Create your vault</h1>
+    <p class="sub">Choose a six-digit passcode to encrypt your photo vault on this device.</p>
+    <input id="newPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="new-password">
+    <input id="confirmPin" type="password" inputmode="numeric" maxlength="6" placeholder="Confirm passcode" autocomplete="new-password">
+    <button class="primary" id="createBtn" style="width:100%">Create private vault</button>
+    <p class="error" id="setupError"></p>
+    <p class="note">Your passcode is not stored. If you forget it, the encrypted photos cannot be recovered. Six digits is convenient but weaker than a longer password.</p>
+  </section>
+
+  <section id="login" class="center panel hidden">
+    <div class="lock">▣</div><h1>Welcome back</h1>
+    <p class="sub">Enter your six-digit passcode to unlock your gallery.</p>
+    <input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="current-password">
+    <button class="primary" id="unlockBtn" style="width:100%">Unlock gallery</button>
+    <p class="error" id="loginError"></p>
+    <p class="note">This vault is stored in this browser on this iPad. Do not clear Safari website data or private browsing data if you want to keep it.</p>
+  </section>
+
+  <main id="gallery" class="hidden">
+    <h1>Your photos, privately.</h1><p class="sub">Encrypted on this device. Nothing is uploaded by this page.</p>
+    <div class="toolbar">
+      <label class="file"><input id="picker" type="file" accept="image/*" multiple hidden><button class="primary" id="addBtn">＋ Add photos</button></label>
+      <select id="albumSelect" aria-label="Choose album"></select>
+      <button id="newAlbumBtn">＋ Album</button>
+      <span class="spacer"></span><button id="lockBtn">Lock</button>
+    </div>
+    <div id="photos" class="grid"></div>
+    <div class="foot note">Tip: export a backup regularly and keep it somewhere safe. The backup is encrypted, but anyone with your passcode may be able to open it.</div>
+  </main>
+</div>
+<div id="viewer" class="hidden"><button id="closeViewer">Close ✕</button><img id="largeImage" alt="Selected photo"></div>
+<script>
+(()=> {
+const DB='private-gallery-v1', STORE='items', META='meta';
+let db, key=null, currentAlbum='All photos', urls=[];
+const $=id=>document.getElementById(id);
+function openDB(){return new Promise((resolve,reject)=>{
+ const req=indexedDB.open(DB,1);
+ req.onupgradeneeded=()=>{const d=req.result;d.createObjectStore(STORE,{keyPath:'id'});d.createObjectStore(META,{keyPath:'key'});};
+ req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+});}
+function tx(store,mode='readonly'){return db.transaction(store,mode).objectStore(store)}
+function get(store,id){return new Promise((res,rej)=>{const r=tx(store).get(id);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function all(){return new Promise((res,rej)=>{const r=tx(STORE).getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function put(store,obj){return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(obj);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+function del(store,id){return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+const enc=new TextEncoder();
+async function derive(pin,salt){const base=await crypto.subtle.importKey('raw',enc.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function encrypt(data,k){const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,data);return {iv:[...iv],cipher};}
+async function decrypt(item,k){return crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(item.iv)},k,item.cipher)}
+function bytes(arr){return new Uint8Array(arr)}
+function show(which){['setup','login','gallery'].forEach(x=>$(x).classList.toggle('hidden',x!==which));$('status').textContent=which==='gallery'?'UNLOCKED':'LOCKED'}
+async function init(){
+ try{db=await openDB();const meta=await get(META,'vault');show(meta?'login':'setup');}
+ catch(e){show('setup');$('setupError').textContent='Storage is unavailable here. Try opening this file in Safari (not an in-app preview).';}
+}
+async function create(){
+ const p=$('newPin').value,q=$('confirmPin').value;
+ if(!/^\d{6}$/.test(p)){ $('setupError').textContent='Enter exactly six digits.';return;}
+ if(p!==q){$('setupError').textContent='The passcodes do not match.';return;}
+ try{
+ const salt=crypto.getRandomValues(new Uint8Array(16)),k=await derive(p,salt);
+ const check=await encrypt(enc.encode('private-gallery-check'),k);
+ await put(META,{key:'vault',salt:[...salt],check});
+ key=k;show('gallery');await render();
+ }catch(e){$('setupError').textContent='Could not create the vault in this browser.';}
+}
+async function unlock(){
+ const p=$('pin').value,m=await get(META,'vault');
+ if(!/^\d{6}$/.test(p)){ $('loginError').textContent='Enter all six digits.';return;}
+ try{const k=await derive(p,bytes(m.salt));const plain=await decrypt(m.check,k);
+ if(new TextDecoder().decode(plain)!=='private-gallery-check')throw Error();
+ key=k;$('pin').value='';$('loginError').textContent='';show('gallery');await render();
+ }catch(e){$('loginError').textContent='Incorrect passcode.';$('pin').value='';}
+}
+function lock(){key=null;urls.forEach(URL.revokeObjectURL);urls=[];$('photos').innerHTML='';$('pin').value='';show('login');}
+async function render(){
+ urls.forEach(URL.revokeObjectURL);urls=[];const items=await all();
+ const albums=['All photos',...new Set(items.map(x=>x.album||'Unsorted'))];
+ const sel=$('albumSelect');sel.innerHTML='';albums.forEach(a=>{const o=document.createElement('option');o.value=a;o.textContent=a;sel.append(o)});
+ if(!albums.includes(currentAlbum))currentAlbum='All photos';sel.value=currentAlbum;
+ const filtered=items.filter(x=>currentAlbum==='All photos'||(x.album||'Unsorted')===currentAlbum);
+ const grid=$('photos');grid.innerHTML='';
+ if(!filtered.length){const d=document.createElement('div');d.className='empty';d.textContent='No photos here yet. Tap “Add photos” to add your first pictures.';grid.append(d);return;}
+ for(const item of filtered){
+  const plain=await decrypt(item,key),blob=new Blob([plain],{type:item.type||'image/jpeg'}),url=URL.createObjectURL(blob);urls.push(url);
+  const tile=document.createElement('div');tile.className='tile';
+  const img=document.createElement('img');img.src=url;img.alt=item.name||'Private photo';img.loading='lazy';img.addEventListener('click',()=>{$('largeImage').src=url;$('viewer').classList.remove('hidden')});
+  const remove=document.createElement('button');remove.textContent='Delete';remove.className='smallbtn';remove.addEventListener('click',async e=>{e.stopPropagation();if(confirm('Delete this photo permanently from this vault?')){await del(STORE,item.id);await render()}});
+  tile.append(img,remove);grid.append(tile);
+ }
+}
+$('createBtn').onclick=create;$('unlockBtn').onclick=unlock;$('pin').addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
+$('addBtn').onclick=()=>$('picker').click();
+$('picker').onchange=async e=>{
+ if(!key)return;
+ for(const f of [...e.target.files]){
+  if(!f.type.startsWith('image/'))continue;
+  const data=await f.arrayBuffer(),encrypted=await encrypt(data,key);
+  await put(STORE,{id:crypto.randomUUID(),name:f.name,type:f.type,album:currentAlbum==='All photos'?'Unsorted':currentAlbum,...encrypted});
+ }
+ e.target.value='';await render();
+};
+$('newAlbumBtn').onclick=async()=>{
+ const name=prompt('Name your album:');if(!name||!name.trim())return;
+ currentAlbum=name.trim();await render();
+};
+$('albumSelect').onchange=async e=>{currentAlbum=e.target.value;await render()};
+$('lockBtn').onclick=lock;$('closeViewer').onclick=()=>$('viewer').classList.add('hidden');
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&key)lock()});
+window.addEventListener('pagehide',()=>{if(key)lock()});
+init();
+})();
+</script>
+</body></html>
